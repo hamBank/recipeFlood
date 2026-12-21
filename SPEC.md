@@ -633,8 +633,11 @@ the household's.
 **Nothing in the tab is ever overwritten.** Every write goes into empty
 cells:
 
-* A new list is written as soon as it is created, starting on the first row
-  after the last one with anything in it.
+* A new list is written as soon as it is created, **at the top**, newest
+  first: into new rows inserted just above the first row with a date in A
+  (the newest list so far), so a heading or notes above the lists stay where
+  they are. The new rows take the formatting of the list below them, not of a
+  heading. In a tab with no list yet it goes after whatever is there.
 * A recipe added to a list later goes at the bottom of that list's block.
   When the block is the last thing in the tab it simply grows. Otherwise a
   new row is inserted under the block, which moves the rows below down and

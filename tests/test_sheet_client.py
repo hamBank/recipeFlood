@@ -221,3 +221,9 @@ class TestRecipesTab:
         with pytest.raises(ValueError, match="not A/B/D"):
             client.apply({1: {"c": "x"}})
         assert session.calls == []
+
+
+    def test_a_new_list_above_a_heading_takes_the_formatting_below(self):
+        client, session = self._client()
+        client.apply({2: {"b": "Ham"}}, insert=(2, 1, False))
+        assert _batch(session)[0]["insertDimension"]["inheritFromBefore"] is False

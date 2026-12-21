@@ -4,8 +4,10 @@ Each cooking list is a block of rows: the list's date in column A of its
 first row, one recipe title per row in column B, and a link to the recipe in
 column D. Column C, and anything else in a row, is the household's.
 
-**Nothing in the sheet is ever overwritten.** A new list starts on the first
-row after the last one with anything in it. A recipe added to a list later
+**Nothing in the sheet is ever overwritten.** A new list goes at the top,
+newest first: into new rows inserted just above the first dated row, so a
+heading or notes above the lists stay where they are (an empty tab, or one
+with no list yet, gets it after whatever is there). A recipe added to a list later
 goes at the bottom of that list's block: written into the row below it when
 that row is past the end of the tab, otherwise into a new row inserted there
 (which moves the rows below down, and changes no cell). Removing a recipe,
@@ -125,6 +127,17 @@ def find_block_end(grid: list[list], serial: int, slugs: set[str]) -> int | None
     return found
 
 
+def first_dated_row(grid: list[list]) -> int | None:
+    """The first row whose A holds a date (the tab's newest list), or None.
+    A date comes back from the API as its day number; a heading's "Date" is
+    text, so it is never mistaken for one."""
+    for number, row in enumerate(grid, start=1):
+        value = _cell(row, 0)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return number
+    return None
+
+
 def plan(cook_list: CookList, pending: list[Recipe], written_slugs: set[str], grid: list[list]):
     """Where `pending` goes: (cells, insert) for `RecipesTabClient.apply`."""
     last_used = max((n for n, row in enumerate(grid, start=1) if _has_content(row)), default=0)
@@ -132,12 +145,16 @@ def plan(cook_list: CookList, pending: list[Recipe], written_slugs: set[str], gr
     end = find_block_end(grid, serial, written_slugs) if written_slugs else None
     cells: dict[int, dict] = {}
     if end is None:
-        # A new block after everything in the tab, dated on its first row.
+        # A new block at the top, newest first: in new rows just above the
+        # first dated row, so a heading or notes above the lists stay put.
+        # With no list in the tab yet, after whatever is there.
+        top = first_dated_row(grid)
+        first = top if top is not None else last_used + 1
         for offset, recipe in enumerate(pending):
-            row = last_used + 1 + offset
-            cells[row] = {"b": recipe.title, "d": recipe_link(recipe.slug)}
-        cells[last_used + 1]["a"] = cook_list.cook_date
-        return cells, None
+            cells[first + offset] = {"b": recipe.title, "d": recipe_link(recipe.slug)}
+        cells[first]["a"] = cook_list.cook_date
+        # Formatted like the list below, never like a heading above it.
+        return cells, ((first, len(pending), False) if top is not None else None)
     # The bottom of the list's block: new rows there, unless nothing is below.
     first = end + 1
     for offset, recipe in enumerate(pending):

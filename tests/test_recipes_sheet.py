@@ -68,18 +68,36 @@ def test_it_goes_after_everything_already_there(client, tab, recipes):
     assert tab.grid[:3] == [["Our recipes", "", "household notes"], [], ["", "", "", "", "a note in E"]]
 
 
-def test_a_recipe_added_later_goes_at_the_bottom_of_its_block(client, tab, recipes):
-    xmas = new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
+def test_the_newest_list_goes_at_the_top(client, tab, recipes):
+    new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
     new_list(client, "2026-12-31", "Ham", recipes=recipes)
-    tab.grid[2] += ["", "the household's own column E"]
-
-    client.post(f"/cook-lists/{xmas['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
-
     assert tab.grid == [
+        [NYE, "Ham", "", link("ham")],  # rows inserted above: nothing overwritten
         [XMAS, "Roast Chicken", "", link("roast-chicken")],
         ["", "Pavlova", "", link("pavlova")],
+    ]
+
+
+def test_a_heading_above_the_lists_stays_on_top(client, tab, recipes):
+    tab.grid = [["Date", "Recipe", "Notes", "Link"]]
+    new_list(client, "2026-12-25", "Roast Chicken", recipes=recipes)
+    new_list(client, "2026-12-31", "Ham", recipes=recipes)
+    assert [row[:2] for row in tab.grid] == [["Date", "Recipe"], [NYE, "Ham"], [XMAS, "Roast Chicken"]]
+    assert tab.inserts[-1] == (2, 1, False)  # formatted like the list below, not the heading
+
+
+def test_a_recipe_added_later_goes_at_the_bottom_of_its_block(client, tab, recipes):
+    new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
+    nye = new_list(client, "2026-12-31", "Ham", recipes=recipes)
+    tab.grid[1] += ["", "the household's own column E"]
+
+    client.post(f"/cook-lists/{nye['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
+
+    assert tab.grid == [
+        [NYE, "Ham", "", link("ham")],
         ["", "Gravy", "", link("gravy")],  # a row inserted here: nothing overwritten
-        [NYE, "Ham", "", link("ham"), "", "the household's own column E"],
+        [XMAS, "Roast Chicken", "", link("roast-chicken"), "", "the household's own column E"],
+        ["", "Pavlova", "", link("pavlova")],
     ]
 
 
@@ -97,7 +115,7 @@ def test_two_lists_on_one_date_are_told_apart(client, tab, recipes):
     first = new_list(client, "2026-12-25", "Roast Chicken", recipes=recipes)
     new_list(client, "2026-12-25", "Pavlova", recipes=recipes)
     client.post(f"/cook-lists/{first['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
-    assert [row[1] for row in tab.grid] == ["Roast Chicken", "Gravy", "Pavlova"]
+    assert [row[1] for row in tab.grid] == ["Pavlova", "Roast Chicken", "Gravy"]
 
 
 def test_removing_a_recipe_or_moving_the_date_leaves_the_sheet_alone(client, tab, recipes):
@@ -165,8 +183,8 @@ def test_the_link_is_the_recipe_page(monkeypatch):
 
 def test_the_block_is_found_by_any_of_its_links(client, tab, recipes):
     # The household replaced the first row's link with their own note.
-    xmas = new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
-    new_list(client, "2026-12-31", "Ham", recipes=recipes)
+    new_list(client, "2026-12-25", "Roast Chicken", recipes=recipes)
+    nye = new_list(client, "2026-12-31", "Ham", "Trifle", recipes=recipes)
     tab.grid[0][3] = "see Nana's card"
-    client.post(f"/cook-lists/{xmas['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
-    assert [row[1] for row in tab.grid] == ["Roast Chicken", "Pavlova", "Gravy", "Ham"]
+    client.post(f"/cook-lists/{nye['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
+    assert [row[1] for row in tab.grid] == ["Ham", "Trifle", "Gravy", "Roast Chicken"]
