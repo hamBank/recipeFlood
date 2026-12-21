@@ -231,6 +231,17 @@ Two-way sync between the shopping list and a Google Sheet — see SPEC.md
    `sheet_sync_enabled: true`, and a "Sync now" button appears on the
    shopping list page.
 
+**Cooking lists** also go to a second tab, `recipes` by default (SPEC.md
+"Cooking lists in the sheet"). The tab must exist (the app never creates
+one). For the recipe links, set the site's own address:
+```
+PUBLIC_URL=https://recipeflood.hups.club
+```
+Set `GOOGLE_SHEET_RECIPES_TAB` only if the tab is named differently; set it
+blank to turn this part off.
+Without `PUBLIC_URL` the links are written as paths (`/recipes/pavlova`),
+which the sheet won't open.
+
 ## Configuration
 
 Environment lives in `/opt/recipeFlood/.env` (loaded by the systemd unit;

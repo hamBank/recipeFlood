@@ -33,6 +33,7 @@ from ..models import (
     utcnow,
 )
 from ..permissions import require_user_role
+from ..recipes_sheet import sync_cook_list
 from ..sheet_sync import sync_item
 from ..shopping import add_lines, read_items
 
@@ -164,6 +165,7 @@ def get_cook_list(
 @router.post("", response_model=CookListRead, status_code=status.HTTP_201_CREATED)
 def create_cook_list(
     body: CookListCreate,
+    background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
     user: User = Depends(require_user_role),
 ):
@@ -178,6 +180,8 @@ def create_cook_list(
     _replace_recipes(session, cook_list, body.recipes, user.id)
     session.commit()
     session.refresh(cook_list)
+    # Into the sheet's recipes tab, after the commit (backend/recipes_sheet.py).
+    background_tasks.add_task(sync_cook_list, cook_list.id)
     return cook_list_read(session, cook_list)
 
 
@@ -185,6 +189,7 @@ def create_cook_list(
 def update_cook_list(
     cook_list_id: int,
     body: CookListUpdate,
+    background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
     user: User = Depends(require_user_role),
 ):
@@ -207,6 +212,8 @@ def update_cook_list(
     session.add(cook_list)
     session.commit()
     session.refresh(cook_list)
+    if recipes is not None:
+        background_tasks.add_task(sync_cook_list, cook_list.id)  # any new ones
     return cook_list_read(session, cook_list)
 
 
@@ -218,6 +225,7 @@ def update_cook_list(
 def add_recipe(
     cook_list_id: int,
     body: CookListRecipeIn,
+    background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
     user: User = Depends(require_user_role),
 ):
@@ -264,6 +272,7 @@ def add_recipe(
     session.add(cook_list)
     session.commit()
     session.refresh(cook_list)
+    background_tasks.add_task(sync_cook_list, cook_list.id)
     return cook_list_read(session, cook_list)
 
 

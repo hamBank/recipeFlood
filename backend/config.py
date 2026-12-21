@@ -65,11 +65,19 @@ class Settings(BaseSettings):
     google_sheet_id: str = ""
     google_service_account_file: str = ""
     google_sheet_tab: str = "Shopping"
+    # The tab each cooking list is written to (backend/recipes_sheet.py):
+    # its date, its recipe titles and links. Blank turns that off alone.
+    google_sheet_recipes_tab: str = "recipes"
+    # The site's address, for the recipe links written to the sheet
+    # ("https://recipeflood.example.com"). Blank writes the path alone.
+    public_url: str = ""
 
     @field_validator(
         "google_sheet_id",
         "google_service_account_file",
         "google_sheet_tab",
+        "google_sheet_recipes_tab",
+        "public_url",
         "desktop_origins",
     )
     @classmethod
