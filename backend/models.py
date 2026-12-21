@@ -46,7 +46,12 @@ class User(SQLModel, table=True):
     email: str = Field(unique=True, index=True)
     name: str = ""
     avatar_url: str | None = None
-    role: UserRole = Field(default=UserRole.user)
+    # native_enum=False, like every enum-like column (CLAUDE.md, "Incident
+    # rules"): a plain string, so a new value needs no migration.
+    role: UserRole = Field(
+        default=UserRole.user,
+        sa_column=Column(SAEnum(UserRole, native_enum=False, create_constraint=False, length=16), nullable=False),
+    )
     is_active: bool = True
     created_at: datetime = Field(default_factory=utcnow)
     # Per-user UI preference, not a permission — self-editable via
@@ -570,10 +575,19 @@ class RecipeIngredient(SQLModel, table=True):
 
     quantity: float | None = None
     quantity_max: float | None = None  # "2-3 tbsp" -> quantity=2, max=3
-    unit: MeasureUnit | None = None
+    # Plain strings, not database enums (CLAUDE.md, "Incident rules"):
+    # 2026-12-21, adding the "handful" unit 500'd every recipe save on
+    # Postgres, whose native type still had only the original values.
+    unit: MeasureUnit | None = Field(
+        default=None,
+        sa_column=Column(SAEnum(MeasureUnit, native_enum=False, create_constraint=False, length=16), nullable=True),
+    )
 
     weight_grams: float | None = None
-    weight_source: WeightSource = Field(default=WeightSource.unknown)
+    weight_source: WeightSource = Field(
+        default=WeightSource.unknown,
+        sa_column=Column(SAEnum(WeightSource, native_enum=False, create_constraint=False, length=16), nullable=False),
+    )
     # Set whenever `unit` is a volume unit — pure unit arithmetic ("2 cups"
     # -> 500ml), no density or ingredient link required, so unlike
     # weight_grams this never needs a source/confidence tier: it either
