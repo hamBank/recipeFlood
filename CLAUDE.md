@@ -75,7 +75,11 @@ Each rule names what broke, when, and why it wasn't caught.
 - **Enum-like columns are `native_enum=False`.** Widening a native enum needs
   `ALTER TYPE ... ADD VALUE` on Postgres but a table rebuild on SQLite, so the two dialects'
   migrations diverged. A plain string column plus a Python enum makes adding a value a
-  one-line change with no migration.
+  one-line change with no migration. 2026-12-21: three columns had never been converted, and
+  adding the `handful` unit 500'd every recipe save that used it in production (`invalid
+  input value for enum measureunit`). Not caught because the tests build the schema with
+  `create_all()` from the current Python enum and `alembic check` doesn't compare enum
+  values. `tests/test_no_native_enums.py` now fails on any native enum column.
 - **Know what a plain `timestamp` column holds before converting it.** 2026-11-05: psycopg2
   sends an aware datetime as `timestamptz`, and Postgres stores it in a `timestamp` column as
   wall-clock time in the *session's* TimeZone, not UTC. The `timestamptz` migration
