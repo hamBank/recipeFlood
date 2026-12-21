@@ -1,0 +1,172 @@
+"""Cooking lists in the sheet's recipes tab (backend/recipes_sheet.py).
+
+The rule the household set: never overwrite anything. Each list is a block,
+its date in A on the first row, one recipe title per row in B, the recipe's
+link in D; a recipe added later goes at the bottom of its list's block.
+"""
+
+from datetime import date
+
+import pytest
+
+from backend import recipes_sheet
+from backend.config import settings
+from backend.models import CookList, Recipe
+from backend.sheet_client import FakeRecipesTabClient, sheets_serial
+
+XMAS = sheets_serial(date(2026, 12, 25))
+NYE = sheets_serial(date(2026, 12, 31))
+
+
+@pytest.fixture
+def tab(monkeypatch):
+    monkeypatch.setattr(settings, "public_url", "https://rf.example")
+    fake = FakeRecipesTabClient()
+    recipes_sheet.set_client_override(fake)
+    yield fake
+    recipes_sheet.set_client_override(None)
+
+
+@pytest.fixture
+def recipes(session):
+    made = {}
+    for title in ("Roast Chicken", "Pavlova", "Trifle", "Gravy", "Ham"):
+        recipe = Recipe(slug=title.lower().replace(" ", "-"), title=title)
+        session.add(recipe)
+        made[title] = recipe
+    session.commit()
+    for recipe in made.values():
+        session.refresh(recipe)
+    return made
+
+
+def new_list(client, day, *titles, recipes):
+    response = client.post(
+        "/cook-lists",
+        json={"cook_date": day, "recipes": [{"recipe_id": recipes[t].id} for t in titles]},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def link(slug):
+    return f"https://rf.example/recipes/{slug}"
+
+
+def test_a_new_list_is_a_block(client, tab, recipes):
+    new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
+    assert tab.grid == [
+        [XMAS, "Roast Chicken", "", link("roast-chicken")],
+        ["", "Pavlova", "", link("pavlova")],
+    ]
+
+
+def test_it_goes_after_everything_already_there(client, tab, recipes):
+    tab.grid = [["Our recipes", "", "household notes"], [], ["", "", "", "", "a note in E"]]
+    new_list(client, "2026-12-25", "Ham", recipes=recipes)
+    assert tab.grid[3] == [XMAS, "Ham", "", link("ham")]
+    assert tab.grid[:3] == [["Our recipes", "", "household notes"], [], ["", "", "", "", "a note in E"]]
+
+
+def test_a_recipe_added_later_goes_at_the_bottom_of_its_block(client, tab, recipes):
+    xmas = new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
+    new_list(client, "2026-12-31", "Ham", recipes=recipes)
+    tab.grid[2] += ["", "the household's own column E"]
+
+    client.post(f"/cook-lists/{xmas['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
+
+    assert tab.grid == [
+        [XMAS, "Roast Chicken", "", link("roast-chicken")],
+        ["", "Pavlova", "", link("pavlova")],
+        ["", "Gravy", "", link("gravy")],  # a row inserted here: nothing overwritten
+        [NYE, "Ham", "", link("ham"), "", "the household's own column E"],
+    ]
+
+
+def test_the_last_block_just_grows(client, tab, recipes):
+    xmas = new_list(client, "2026-12-25", "Roast Chicken", recipes=recipes)
+    client.patch(
+        f"/cook-lists/{xmas['id']}",
+        json={"recipes": [{"recipe_id": recipes[t].id} for t in ("Roast Chicken", "Trifle", "Gravy")]},
+    )
+    assert [row[1] for row in tab.grid] == ["Roast Chicken", "Trifle", "Gravy"]
+    assert tab.grid[1][0] == "" and tab.grid[2][0] == ""
+
+
+def test_two_lists_on_one_date_are_told_apart(client, tab, recipes):
+    first = new_list(client, "2026-12-25", "Roast Chicken", recipes=recipes)
+    new_list(client, "2026-12-25", "Pavlova", recipes=recipes)
+    client.post(f"/cook-lists/{first['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
+    assert [row[1] for row in tab.grid] == ["Roast Chicken", "Gravy", "Pavlova"]
+
+
+def test_removing_a_recipe_or_moving_the_date_leaves_the_sheet_alone(client, tab, recipes):
+    xmas = new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
+    before = tab.read_grid()
+    client.delete(f"/cook-lists/{xmas['id']}/recipes/{recipes['Pavlova'].id}")
+    client.patch(f"/cook-lists/{xmas['id']}", json={"cook_date": "2026-12-24"})
+    assert tab.read_grid() == before
+
+
+def test_a_removed_recipe_added_back_is_not_written_twice(client, tab, recipes):
+    xmas = new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
+    client.delete(f"/cook-lists/{xmas['id']}/recipes/{recipes['Pavlova'].id}")
+    client.post(f"/cook-lists/{xmas['id']}/recipes", json={"recipe_id": recipes["Pavlova"].id})
+    assert [row[1] for row in tab.grid] == ["Roast Chicken", "Pavlova"]
+
+
+def test_a_block_the_household_deleted_starts_again(client, tab, recipes):
+    xmas = new_list(client, "2026-12-25", "Roast Chicken", recipes=recipes)
+    tab.grid = [["someone else's row"]]
+    client.post(f"/cook-lists/{xmas['id']}/recipes", json={"recipe_id": recipes["Trifle"].id})
+    assert tab.grid == [["someone else's row"], [XMAS, "Trifle", "", link("trifle")]]
+
+
+def test_nothing_is_ever_overwritten_by_construction(tab):
+    # The fake refuses to write a cell with something in it, so every test
+    # above passing also says no write landed on a used cell.
+    tab.grid = [["x"]]
+    with pytest.raises(AssertionError):
+        tab.apply({1: {"a": date(2026, 1, 1)}})
+
+
+def test_only_a_b_and_d_can_be_written(tab):
+    with pytest.raises(ValueError):
+        tab.apply({1: {"c": "nope"}})
+
+
+def test_a_failed_write_is_retried_by_the_sync_button(client, tab, recipes, session, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("Google Sheets API 503")
+
+    monkeypatch.setattr(tab, "apply", broken)
+    xmas = new_list(client, "2026-12-25", "Roast Chicken", recipes=recipes)  # the request still succeeds
+    assert session.get(CookList, xmas["id"]).sheet_recipe_ids in ([], None)
+
+    monkeypatch.undo()
+    monkeypatch.setattr(settings, "public_url", "https://rf.example")
+    recipes_sheet.set_client_override(tab)
+    client.post("/shopping/sheet-sync")
+    assert tab.grid == [[XMAS, "Roast Chicken", "", link("roast-chicken")]]
+    session.expire_all()
+    assert session.get(CookList, xmas["id"]).sheet_recipe_ids == [recipes["Roast Chicken"].id]
+
+
+def test_off_without_a_sheet(client, recipes, session):
+    recipes_sheet.set_client_override(None)  # settings are blank in tests
+    xmas = new_list(client, "2026-12-25", "Roast Chicken", recipes=recipes)
+    assert not session.get(CookList, xmas["id"]).sheet_recipe_ids
+
+
+def test_the_link_is_the_recipe_page(monkeypatch):
+    monkeypatch.setattr(settings, "public_url", "https://recipeflood.example/")
+    assert recipes_sheet.recipe_link("pavlova") == "https://recipeflood.example/recipes/pavlova"
+
+
+def test_the_block_is_found_by_any_of_its_links(client, tab, recipes):
+    # The household replaced the first row's link with their own note.
+    xmas = new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
+    new_list(client, "2026-12-31", "Ham", recipes=recipes)
+    tab.grid[0][3] = "see Nana's card"
+    client.post(f"/cook-lists/{xmas['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
+    assert [row[1] for row in tab.grid] == ["Roast Chicken", "Pavlova", "Gravy", "Ham"]

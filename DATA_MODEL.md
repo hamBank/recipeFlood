@@ -193,7 +193,9 @@ but the entry it logged stays as history.
 ## `cooklist` / `cooklistrecipe`
 
 `cooklist`: `cook_date` (indexed), `description?`, `notes?`, `created_by?`,
-`created_at`, `updated_at`.
+`created_at`, `updated_at`, `sheet_recipe_ids` (JSON list: the recipes already
+written to the sheet's recipes tab, removed ones included; see SPEC.md
+"Cooking lists in the sheet").
 
 `cooklistrecipe`: `cook_list_id`, `recipe_id`, `position`, `servings?`,
 `note?`.

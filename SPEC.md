@@ -621,6 +621,38 @@ clear-checked — goes through this one function
 (`sheet_sync.clear_items_from_sheet`); nothing else empties a row the app
 wrote.
 
+### Cooking lists in the sheet
+
+Each cooking list is also written to a second tab of the same sheet
+(`GOOGLE_SHEET_RECIPES_TAB`, default "recipes"; `backend/recipes_sheet.py`),
+as a block of rows: the list's date in **A** on its first row only, one
+recipe title per row in **B**, and a link to the recipe's page in **D**
+(`PUBLIC_URL` + `/recipes/<slug>`). Column C, and everything else on a row, is
+the household's.
+
+**Nothing in the tab is ever overwritten.** Every write goes into empty
+cells:
+
+* A new list is written as soon as it is created, starting on the first row
+  after the last one with anything in it.
+* A recipe added to a list later goes at the bottom of that list's block.
+  When the block is the last thing in the tab it simply grows. Otherwise a
+  new row is inserted under the block, which moves the rows below down and
+  changes no cell.
+* Removing a recipe, changing a list's date or deleting a list leaves the
+  tab alone. A recipe removed and added back is not written twice.
+
+The list's block is found by its date in A and the links of the recipes
+already written to it (`cooklist.sheet_recipe_ids`), so two lists on the
+same date are told apart and the household can edit, colour and annotate the
+tab freely. If they delete a list's rows, a recipe added to it afterwards
+starts a new block.
+
+The write is a background task after the request's own commit, like the
+shopping list's push. A failure is logged and retried by the shopping list's
+"Sync now" button. Lists that existed before this feature are counted as
+already written, so editing an old list writes only its new recipes.
+
 ## Prepared log
 
 Recording a cook appends a dated entry, optionally with a 1–5 rating and a

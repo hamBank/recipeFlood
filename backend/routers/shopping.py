@@ -20,6 +20,7 @@ from ..models import (
 )
 from ..permissions import require_user_role
 from ..recipes_service import find_by_house_name
+from ..recipes_sheet import sync_pending_cook_lists
 from ..sheet_sync import clear_items_from_sheet, reconcile, sync_item
 from ..shopping import absorb, item_read, linked_name, merge_target, read_list, set_checked
 
@@ -240,5 +241,8 @@ def sheet_sync(
 ):
     """On-demand full reconcile with the Google Sheet — see
     backend/sheet_sync.py. No cron, no polling: this is the only way the
-    sheet's own edits ever reach the app."""
-    return reconcile(session)
+    sheet's own edits ever reach the app. It also retries any cooking list
+    whose write to the recipes tab failed (backend/recipes_sheet.py)."""
+    result = reconcile(session)
+    sync_pending_cook_lists(session)
+    return result

@@ -174,3 +174,50 @@ class TestWriteRows:
         with pytest.raises(RuntimeError, match="503: Backend error"):
             _with(_Session(*failures), sleeps).write_rows({1: {"A": "milk"}})
         assert sleeps == [1.0, 2.0, 4.0]
+
+
+class TestRecipesTab:
+    """The recipes tab's REST calls (backend/recipes_sheet.py)."""
+
+    def _client(self, row_count=10):
+        from backend.sheet_client import RestRecipesTabClient
+
+        session = _Session(row_count=row_count)
+        session._props._body["sheets"][0]["properties"]["title"] = "recipes"
+        client = RestRecipesTabClient("sheet-id", "recipes", "/nonexistent.json")
+        client._session = session
+        return client, session
+
+    def test_an_insert_and_its_cells_go_in_one_call_insert_first(self):
+        client, session = self._client()
+        client.apply({4: {"b": "Gravy", "d": "https://rf.example/recipes/gravy"}}, insert=(4, 1))
+        requests = _batch(session)
+        assert requests[0] == {
+            "insertDimension": {
+                "range": {"sheetId": 7, "dimension": "ROWS", "startIndex": 3, "endIndex": 4},
+                "inheritFromBefore": True,
+            }
+        }
+        cells = {r["updateCells"]["range"]["startColumnIndex"]: r["updateCells"] for r in requests[1:]}
+        assert sorted(cells) == [1, 3]  # B and D; A untouched on this row, C (2) never
+        assert cells[3]["rows"][0]["values"][0]["userEnteredFormat"]["textFormat"]["link"] == {
+            "uri": "https://rf.example/recipes/gravy"
+        }
+        assert all(c["range"]["startRowIndex"] == 3 for c in cells.values())
+
+    def test_a_date_is_a_date_cell_and_a_title_is_never_a_formula(self):
+        from datetime import date
+
+        client, session = self._client()
+        client.apply({11: {"a": date(2026, 12, 25), "b": "=SUM(1)"}})
+        requests = _batch(session)
+        assert requests[0]["appendDimension"]["length"] == 1  # past the tab's 10 rows
+        a, b = (r["updateCells"]["rows"][0]["values"][0] for r in requests[1:])
+        assert a == {"userEnteredValue": {"numberValue": 46381}, "userEnteredFormat": {"numberFormat": {"type": "DATE"}}}
+        assert b == {"userEnteredValue": {"stringValue": "=SUM(1)"}}
+
+    def test_column_c_or_anything_else_is_refused(self):
+        client, session = self._client()
+        with pytest.raises(ValueError, match="not A/B/D"):
+            client.apply({1: {"c": "x"}})
+        assert session.calls == []

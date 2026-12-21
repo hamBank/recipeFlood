@@ -305,3 +305,165 @@ class FakeSheetClient:
                     entry["strike"] = bool(value)
                 else:
                     entry[col.lower()] = value
+
+
+# --------------------------------------------------------------------------
+# The recipes tab (backend/recipes_sheet.py)
+#
+# A separate surface with its own rule: it never overwrites a cell. It writes
+# only empty cells in A (the cooking list's date), B (a recipe title) and D
+# (its link), and the one structural change it makes is to insert empty rows
+# below a cooking list's block, which moves the rows under it down but changes
+# no cell's content.
+
+#: Zero-based index of the only columns the recipes tab is ever written to.
+RECIPE_COLUMNS = {"a": 0, "b": 1, "d": 3}
+
+#: Google Sheets counts days from 1899-12-30.
+_SHEETS_EPOCH_ORDINAL = 693594  # date(1899, 12, 30).toordinal()
+
+
+def sheets_serial(day) -> int:
+    """A date as the day number Google Sheets stores it as."""
+    return day.toordinal() - _SHEETS_EPOCH_ORDINAL
+
+
+class RecipesTabClient(Protocol):
+    def read_grid(self) -> list[list]:
+        """Every row of the tab, row 1 first, each a list of its cells as
+        stored (a date in A comes back as its day number, see
+        `sheets_serial`). Trailing blank rows and cells are omitted."""
+        ...
+
+    def apply(self, cells: dict[int, dict], insert: tuple[int, int] | None = None) -> None:
+        """In one call: first insert `insert = (row, count)` empty rows so
+        that `row` is the first new one, then write `cells`, {row: {"a":
+        date, "b": text, "d": url}} (row numbers as they are after the
+        insert). Never writes another column."""
+        ...
+
+
+class RestRecipesTabClient(RestSheetClient):
+    """The recipes tab over the Sheets REST API, sharing the shopping
+    client's auth, retries and error messages."""
+
+    def read_grid(self) -> list[list]:
+        response = self._send(
+            "get",
+            f"{self._base()}/values/{quote(self._tab)}",
+            params={"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "SERIAL_NUMBER"},
+        )
+        return response.json().get("values", [])
+
+    def apply(self, cells: dict[int, dict], insert: tuple[int, int] | None = None) -> None:
+        cell_requests = [request for row, row_cells in sorted(cells.items()) for request in _recipe_cell_requests(row, row_cells)]
+        if not cell_requests:
+            return
+        self._load_properties()  # the tab's id, and its size now
+        requests = []
+        inserted = 0
+        if insert is not None and insert[0] <= self._row_count:
+            row, count = insert
+            requests.append(
+                {
+                    "insertDimension": {
+                        "range": {
+                            "sheetId": self._sheet_numeric_id,
+                            "dimension": "ROWS",
+                            "startIndex": row - 1,
+                            "endIndex": row - 1 + count,
+                        },
+                        "inheritFromBefore": row > 1,
+                    }
+                }
+            )
+            inserted = count
+        last = max(cells)
+        if last > self._row_count + inserted:
+            requests.append(
+                {
+                    "appendDimension": {
+                        "sheetId": self._sheet_numeric_id,
+                        "dimension": "ROWS",
+                        "length": last - self._row_count - inserted,
+                    }
+                }
+            )
+        for request in cell_requests:
+            request["updateCells"]["range"]["sheetId"] = self._sheet_numeric_id
+            requests.append(request)
+        self._send("post", f"{self._base()}:batchUpdate", json={"requests": requests})
+
+
+def _recipe_cell_requests(row: int, cells: dict) -> list[dict]:
+    """updateCells requests (sheetId to fill in) for one recipes-tab row: A
+    as a date, B as plain text (never parsed as a formula), D as a link."""
+    requests = []
+    for col, value in cells.items():
+        key = col.lower()
+        if key not in RECIPE_COLUMNS:
+            raise ValueError(f"Refusing to write column {col!r} of the recipes tab (not A/B/D)")
+        if key == "a":
+            cell = {
+                "userEnteredValue": {"numberValue": sheets_serial(value)},
+                "userEnteredFormat": {"numberFormat": {"type": "DATE"}},
+            }
+            fields = "userEnteredValue,userEnteredFormat.numberFormat"
+        elif key == "d":
+            cell = {
+                "userEnteredValue": {"stringValue": value},
+                "userEnteredFormat": {"textFormat": {"link": {"uri": value}}},
+            }
+            fields = "userEnteredValue,userEnteredFormat.textFormat.link"
+        else:
+            cell = {"userEnteredValue": {"stringValue": value}}
+            fields = "userEnteredValue"
+        column = RECIPE_COLUMNS[key]
+        requests.append(
+            {
+                "updateCells": {
+                    "range": {
+                        "startRowIndex": row - 1,
+                        "endRowIndex": row,
+                        "startColumnIndex": column,
+                        "endColumnIndex": column + 1,
+                    },
+                    "rows": [{"values": [cell]}],
+                    "fields": fields,
+                }
+            }
+        )
+    return requests
+
+
+class FakeRecipesTabClient:
+    """In-memory recipes tab for tests: a grid of rows, each a list of cells
+    (a date stored as its day number, as the real API returns it)."""
+
+    def __init__(self, rows: list[list] | None = None):
+        self.grid: list[list] = [list(r) for r in rows or []]
+        self.calls = 0
+
+    def read_grid(self) -> list[list]:
+        return [list(r) for r in self.grid]
+
+    def apply(self, cells: dict[int, dict], insert: tuple[int, int] | None = None) -> None:
+        for row_cells in cells.values():
+            for col in row_cells:
+                if col.lower() not in RECIPE_COLUMNS:
+                    raise ValueError(f"Refusing to write column {col!r} of the recipes tab (not A/B/D)")
+        self.calls += 1
+        if insert is not None and insert[0] <= len(self.grid):
+            row, count = insert
+            self.grid[row - 1:row - 1] = [[] for _ in range(count)]
+        for row, row_cells in cells.items():
+            while len(self.grid) < row:
+                self.grid.append([])
+            line = self.grid[row - 1]
+            for col, value in row_cells.items():
+                index = RECIPE_COLUMNS[col.lower()]
+                while len(line) <= index:
+                    line.append("")
+                if line[index] not in ("", None):
+                    raise AssertionError(f"overwrote {col}{row}: {line[index]!r}")
+                line[index] = sheets_serial(value) if col.lower() == "a" else value

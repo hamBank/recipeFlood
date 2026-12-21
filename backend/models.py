@@ -865,6 +865,12 @@ class CookList(SQLModel, table=True):
     created_by: int | None = Field(default=None, foreign_key="user.id")
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+    # Recipes already written to the sheet's recipes tab (backend/
+    # recipes_sheet.py), including any removed from the list since: the sheet
+    # is never overwritten, and their links are how the list's block is found.
+    # On the list, not on CookListRecipe, because saving a list recreates
+    # those rows.
+    sheet_recipe_ids: list[int] = Field(default_factory=list, sa_column=Column(JSON))
 
 
 class CookListRecipe(SQLModel, table=True):
