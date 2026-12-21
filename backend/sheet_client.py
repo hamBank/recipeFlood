@@ -335,11 +335,13 @@ class RecipesTabClient(Protocol):
         `sheets_serial`). Trailing blank rows and cells are omitted."""
         ...
 
-    def apply(self, cells: dict[int, dict], insert: tuple[int, int] | None = None) -> None:
+    def apply(self, cells: dict[int, dict], insert: tuple | None = None) -> None:
         """In one call: first insert `insert = (row, count)` empty rows so
         that `row` is the first new one, then write `cells`, {row: {"a":
         date, "b": text, "d": url}} (row numbers as they are after the
-        insert). Never writes another column."""
+        insert). Never writes another column. A third element, False, makes
+        the new rows take the formatting of the row below rather than the
+        row above (a new list above a heading)."""
         ...
 
 
@@ -355,7 +357,7 @@ class RestRecipesTabClient(RestSheetClient):
         )
         return response.json().get("values", [])
 
-    def apply(self, cells: dict[int, dict], insert: tuple[int, int] | None = None) -> None:
+    def apply(self, cells: dict[int, dict], insert: tuple | None = None) -> None:
         cell_requests = [request for row, row_cells in sorted(cells.items()) for request in _recipe_cell_requests(row, row_cells)]
         if not cell_requests:
             return
@@ -363,7 +365,8 @@ class RestRecipesTabClient(RestSheetClient):
         requests = []
         inserted = 0
         if insert is not None and insert[0] <= self._row_count:
-            row, count = insert
+            row, count = insert[0], insert[1]
+            from_above = insert[2] if len(insert) > 2 else True
             requests.append(
                 {
                     "insertDimension": {
@@ -373,7 +376,7 @@ class RestRecipesTabClient(RestSheetClient):
                             "startIndex": row - 1,
                             "endIndex": row - 1 + count,
                         },
-                        "inheritFromBefore": row > 1,
+                        "inheritFromBefore": from_above and row > 1,
                     }
                 }
             )
@@ -443,18 +446,20 @@ class FakeRecipesTabClient:
     def __init__(self, rows: list[list] | None = None):
         self.grid: list[list] = [list(r) for r in rows or []]
         self.calls = 0
+        self.inserts: list = []
 
     def read_grid(self) -> list[list]:
         return [list(r) for r in self.grid]
 
-    def apply(self, cells: dict[int, dict], insert: tuple[int, int] | None = None) -> None:
+    def apply(self, cells: dict[int, dict], insert: tuple | None = None) -> None:
         for row_cells in cells.values():
             for col in row_cells:
                 if col.lower() not in RECIPE_COLUMNS:
                     raise ValueError(f"Refusing to write column {col!r} of the recipes tab (not A/B/D)")
         self.calls += 1
+        self.inserts.append(insert)
         if insert is not None and insert[0] <= len(self.grid):
-            row, count = insert
+            row, count = insert[0], insert[1]
             self.grid[row - 1:row - 1] = [[] for _ in range(count)]
         for row, row_cells in cells.items():
             while len(self.grid) < row:
