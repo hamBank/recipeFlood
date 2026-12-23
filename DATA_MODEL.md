@@ -195,10 +195,12 @@ but the entry it logged stays as history.
 `cooklist`: `cook_date` (indexed), `description?`, `notes?`, `created_by?`,
 `created_at`, `updated_at`, `sheet_recipe_ids` (JSON list: the recipes already
 written to the sheet's recipes tab, removed ones included; see SPEC.md
-"Cooking lists in the sheet").
+"Cooking lists in the sheet"), `sheet_struck_ids` (JSON list: the ticked-off
+ones struck through there), `sheet_date?` (the date its block there was
+written with).
 
 `cooklistrecipe`: `cook_list_id`, `recipe_id`, `position`, `servings?`,
-`note?`.
+`note?`, `completed`.
 
 `cook_date` is not unique — a week of dinners and Saturday's cake are two
 plans that can start on the same Monday.

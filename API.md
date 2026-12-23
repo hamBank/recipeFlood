@@ -166,6 +166,7 @@ Signed-in only, every endpoint.
 | PATCH | `/cook-lists/{id}` | `{cook_date?, description?, notes?, completed?, recipes?}`; omit `recipes` to leave membership alone, pass a list to replace it |
 | DELETE | `/cook-lists/{id}` | shopping items it created stay, with `cook_list_id` cleared; so do the prepared events it logged (see below) |
 | POST | `/cook-lists/{id}/recipes` | `{recipe_id, servings?, note?}`; an existing recipe is updated, not duplicated; logs (or refreshes) a `PreparedEvent` dated to the list's `cook_date` — see SPEC.md "Adding a recipe logs a prepared event" |
+| PATCH | `/cook-lists/{id}/recipes/{recipe_id}` | `{completed}`: tick a recipe off the list; also strikes it through in the sheet's recipes tab |
 | DELETE | `/cook-lists/{id}/recipes/{recipe_id}` | removes the `PreparedEvent` it logged |
 | POST | `/cook-lists/{id}/add-to-shopping` | folds the list's ingredients into the shopping list |
 
