@@ -213,7 +213,7 @@ def update_cook_list(
     session.commit()
     session.refresh(cook_list)
     if recipes is not None:
-        background_tasks.add_task(sync_cook_list, cook_list.id)  # any new ones
+        background_tasks.add_task(sync_cook_list, cook_list.id)  # new ones, and strikes
     return cook_list_read(session, cook_list)
 
 
@@ -281,12 +281,14 @@ def update_recipe(
     cook_list_id: int,
     recipe_id: int,
     body: CookListRecipeUpdate,
+    background_tasks: BackgroundTasks,
     session: Session = Depends(get_session),
     _user: User = Depends(require_user_role),
 ):
     """Tick a recipe off the list once it's been made — see
-    `CookListRecipe.completed`. Doesn't touch the prepared log; that's a
-    separate, deliberate action from the recipe page."""
+    `CookListRecipe.completed` — which also strikes it through in the sheet's
+    recipes tab (and unticking drops the strike). Doesn't touch the prepared
+    log; that's a separate, deliberate action from the recipe page."""
     cook_list = _lookup(session, cook_list_id)
     entry = session.exec(
         select(CookListRecipe)
@@ -301,6 +303,7 @@ def update_recipe(
     session.add(cook_list)
     session.commit()
     session.refresh(cook_list)
+    background_tasks.add_task(sync_cook_list, cook_list.id)
     return cook_list_read(session, cook_list)
 
 

@@ -871,6 +871,13 @@ class CookList(SQLModel, table=True):
     # On the list, not on CookListRecipe, because saving a list recreates
     # those rows.
     sheet_recipe_ids: list[int] = Field(default_factory=list, sa_column=Column(JSON))
+    # The recipes ticked off here whose title the app has struck through in
+    # that tab. Compared with CookListRecipe.completed to find the strikes
+    # still to add or drop, so one that failed is retried by the next sync.
+    sheet_struck_ids: list[int] = Field(default_factory=list, sa_column=Column(JSON))
+    # The date in A of the list's block, which stays as written when
+    # `cook_date` changes. Null = written before this was kept: `cook_date`.
+    sheet_date: date | None = None
 
 
 class CookListRecipe(SQLModel, table=True):
@@ -885,7 +892,8 @@ class CookListRecipe(SQLModel, table=True):
     `completed` is display-only, the same idea as `CookList.completed` one
     level up: tick a recipe off once it's been made and the read model
     sinks it to the bottom of the list rather than deleting the plan.
-    Nothing else reads it — it doesn't create a `PreparedEvent` or touch
+    It also strikes the recipe through in the sheet's recipes tab
+    (backend/recipes_sheet.py). It doesn't create a `PreparedEvent` or touch
     "last cooked"; that's a deliberate, separate action (SPEC.md "Prepared
     log"), not an automatic side effect of decluttering a list.
     """

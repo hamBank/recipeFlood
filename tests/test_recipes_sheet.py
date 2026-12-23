@@ -188,3 +188,87 @@ def test_the_block_is_found_by_any_of_its_links(client, tab, recipes):
     tab.grid[0][3] = "see Nana's card"
     client.post(f"/cook-lists/{nye['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
     assert [row[1] for row in tab.grid] == ["Ham", "Trifle", "Gravy", "Roast Chicken"]
+
+
+def tick(client, cook_list, recipe, completed=True):
+    response = client.patch(
+        f"/cook-lists/{cook_list['id']}/recipes/{recipe.id}", json={"completed": completed}
+    )
+    assert response.status_code == 200, response.text
+
+
+class TestStrikes:
+    """A recipe ticked off its list is struck through in the tab."""
+
+    def test_ticking_strikes_and_unticking_drops_it(self, client, tab, recipes):
+        xmas = new_list(client, "2026-12-25", "Roast Chicken", "Pavlova", recipes=recipes)
+        before = tab.read_grid()
+        tick(client, xmas, recipes["Pavlova"])
+        assert tab.struck_titles() == ["Pavlova"]
+        tick(client, xmas, recipes["Pavlova"], completed=False)
+        assert tab.struck_titles() == []
+        assert tab.read_grid() == before  # formatting only
+
+    def test_only_the_ticked_lists_own_row(self, client, tab, recipes):
+        new_list(client, "2026-12-25", "Pavlova", recipes=recipes)
+        nye = new_list(client, "2026-12-31", "Ham", "Pavlova", recipes=recipes)
+        tick(client, nye, recipes["Pavlova"])
+        assert tab.struck == {2}
+
+    @pytest.mark.parametrize("which", [0, 1])
+    def test_two_lists_on_one_date_sharing_a_recipe(self, client, tab, recipes, which):
+        lists = [
+            new_list(client, "2026-12-25", "Ham", "Pavlova", recipes=recipes),
+            new_list(client, "2026-12-25", "Pavlova", recipes=recipes),
+        ]
+        tick(client, lists[which], recipes["Pavlova"])
+        assert tab.struck == {3 if which == 0 else 1}
+
+    def test_new_rows_do_not_inherit_a_strike(self, client, tab, recipes):
+        new_list(client, "2026-12-20", "Trifle", recipes=recipes)
+        xmas = new_list(client, "2026-12-25", "Pavlova", recipes=recipes)
+        tick(client, xmas, recipes["Pavlova"])
+        client.post(f"/cook-lists/{xmas['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
+        new_list(client, "2026-12-31", "Ham", recipes=recipes)
+        assert [row[1] for row in tab.grid] == ["Ham", "Pavlova", "Gravy", "Trifle"]
+        assert tab.struck_titles() == ["Pavlova"]
+
+    def test_after_the_lists_date_changes(self, client, tab, recipes):
+        xmas = new_list(client, "2026-12-25", "Pavlova", recipes=recipes)
+        client.patch(f"/cook-lists/{xmas['id']}", json={"cook_date": "2026-12-26"})
+        tick(client, xmas, recipes["Pavlova"])
+        assert tab.struck_titles() == ["Pavlova"]
+
+    def test_a_strike_by_hand_stays(self, client, tab, recipes):
+        xmas = new_list(client, "2026-12-25", "Ham", "Pavlova", recipes=recipes)
+        tab.struck = {1}
+        tick(client, xmas, recipes["Pavlova"])
+        assert tab.struck == {1, 2}
+
+    def test_a_row_the_household_deleted_is_skipped(self, client, tab, recipes):
+        xmas = new_list(client, "2026-12-25", "Ham", "Pavlova", recipes=recipes)
+        del tab.grid[1]
+        tick(client, xmas, recipes["Pavlova"])
+        assert tab.struck == set() and len(tab.grid) == 1
+
+    def test_a_failed_strike_and_a_new_recipe_go_together_on_retry(self, client, tab, recipes, monkeypatch):
+        new_list(client, "2026-12-20", "Trifle", recipes=recipes)
+        xmas = new_list(client, "2026-12-25", "Ham", recipes=recipes)
+        nye = new_list(client, "2026-12-31", "Pavlova", recipes=recipes)
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("Google Sheets API 503")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(tab, "apply", broken)
+            tick(client, xmas, recipes["Ham"])
+            tick(client, nye, recipes["Pavlova"])
+            client.post(f"/cook-lists/{xmas['id']}/recipes", json={"recipe_id": recipes["Gravy"].id})
+        assert tab.struck == set()
+
+        client.post("/shopping/sheet-sync")
+        assert [row[1] for row in tab.grid] == ["Pavlova", "Ham", "Gravy", "Trifle"]
+        assert tab.struck_titles() == ["Pavlova", "Ham"]
+        calls = tab.calls
+        client.post("/shopping/sheet-sync")
+        assert tab.calls == calls  # nothing owed

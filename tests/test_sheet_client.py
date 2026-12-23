@@ -227,3 +227,18 @@ class TestRecipesTab:
         client, session = self._client()
         client.apply({2: {"b": "Ham"}}, insert=(2, 1, False))
         assert _batch(session)[0]["insertDimension"]["inheritFromBefore"] is False
+
+    def test_a_strike_alone_leaves_the_title_alone(self):
+        client, session = self._client()
+        client.apply({3: {"strike": True}})
+        (request,) = _batch(session)
+        update = request["updateCells"]
+        assert update["range"]["startColumnIndex"] == 1 and update["range"]["startRowIndex"] == 2
+        assert update["fields"] == "userEnteredFormat.textFormat.strikethrough"
+        assert update["rows"][0]["values"][0] == {"userEnteredFormat": {"textFormat": {"strikethrough": True}}}
+
+    def test_a_new_title_says_whether_it_is_struck(self):
+        client, session = self._client()
+        client.apply({3: {"b": "Ham", "strike": False}})
+        (request,) = _batch(session)
+        assert request["updateCells"]["fields"] == "userEnteredValue,userEnteredFormat.textFormat.strikethrough"

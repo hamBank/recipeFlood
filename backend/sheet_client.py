@@ -312,7 +312,8 @@ class FakeSheetClient:
 #
 # A separate surface with its own rule: it never overwrites a cell. It writes
 # only empty cells in A (the cooking list's date), B (a recipe title) and D
-# (its link), and the one structural change it makes is to insert empty rows
+# (its link). The only change to a cell already in use is B's strikethrough,
+# a format, never its content. The one structural change it makes is to insert empty rows
 # below a cooking list's block, which moves the rows under it down but changes
 # no cell's content.
 
@@ -338,8 +339,9 @@ class RecipesTabClient(Protocol):
     def apply(self, cells: dict[int, dict], insert: tuple | None = None) -> None:
         """In one call: first insert `insert = (row, count)` empty rows so
         that `row` is the first new one, then write `cells`, {row: {"a":
-        date, "b": text, "d": url}} (row numbers as they are after the
-        insert). Never writes another column. A third element, False, makes
+        date, "b": text, "d": url, "strike": bool}} (row numbers as they are
+        after the insert). "strike" sets B's strikethrough, and on its own
+        leaves the row's content alone. Never writes another column. A third element, False, makes
         the new rows take the formatting of the row below rather than the
         row above (a new list above a heading)."""
         ...
@@ -400,12 +402,16 @@ class RestRecipesTabClient(RestSheetClient):
 
 def _recipe_cell_requests(row: int, cells: dict) -> list[dict]:
     """updateCells requests (sheetId to fill in) for one recipes-tab row: A
-    as a date, B as plain text (never parsed as a formula), D as a link."""
+    as a date, B as plain text (never parsed as a formula) and struck through
+    or not, D as a link."""
     requests = []
-    for col, value in cells.items():
-        key = col.lower()
+    strike = cells.get("strike")
+    values = {col.lower(): value for col, value in cells.items() if col != "strike"}
+    if strike is not None:
+        values.setdefault("b", None)  # the strike alone: B's text stays
+    for key, value in values.items():
         if key not in RECIPE_COLUMNS:
-            raise ValueError(f"Refusing to write column {col!r} of the recipes tab (not A/B/D)")
+            raise ValueError(f"Refusing to write column {key!r} of the recipes tab (not A/B/D)")
         if key == "a":
             cell = {
                 "userEnteredValue": {"numberValue": sheets_serial(value)},
@@ -419,8 +425,15 @@ def _recipe_cell_requests(row: int, cells: dict) -> list[dict]:
             }
             fields = "userEnteredValue,userEnteredFormat.textFormat.link"
         else:
-            cell = {"userEnteredValue": {"stringValue": value}}
-            fields = "userEnteredValue"
+            cell = {}
+            names = []
+            if value is not None:
+                cell["userEnteredValue"] = {"stringValue": value}
+                names.append("userEnteredValue")
+            if strike is not None:
+                cell["userEnteredFormat"] = {"textFormat": {"strikethrough": bool(strike)}}
+                names.append("userEnteredFormat.textFormat.strikethrough")
+            fields = ",".join(names)
         column = RECIPE_COLUMNS[key]
         requests.append(
             {
@@ -441,12 +454,17 @@ def _recipe_cell_requests(row: int, cells: dict) -> list[dict]:
 
 class FakeRecipesTabClient:
     """In-memory recipes tab for tests: a grid of rows, each a list of cells
-    (a date stored as its day number, as the real API returns it)."""
+    (a date stored as its day number, as the real API returns it), and which
+    rows have B struck through."""
 
     def __init__(self, rows: list[list] | None = None):
         self.grid: list[list] = [list(r) for r in rows or []]
         self.calls = 0
         self.inserts: list = []
+        self.struck: set[int] = set()  # row numbers
+
+    def struck_titles(self) -> list[str]:
+        return [self.grid[row - 1][1] for row in sorted(self.struck)]
 
     def read_grid(self) -> list[list]:
         return [list(r) for r in self.grid]
@@ -454,18 +472,27 @@ class FakeRecipesTabClient:
     def apply(self, cells: dict[int, dict], insert: tuple | None = None) -> None:
         for row_cells in cells.values():
             for col in row_cells:
-                if col.lower() not in RECIPE_COLUMNS:
+                if col != "strike" and col.lower() not in RECIPE_COLUMNS:
                     raise ValueError(f"Refusing to write column {col!r} of the recipes tab (not A/B/D)")
         self.calls += 1
         self.inserts.append(insert)
         if insert is not None and insert[0] <= len(self.grid):
             row, count = insert[0], insert[1]
             self.grid[row - 1:row - 1] = [[] for _ in range(count)]
+            # As in Sheets, new rows take the format of the row above or below.
+            from_above = (insert[2] if len(insert) > 2 else True) and row > 1
+            like = (row - 1 if from_above else row) in self.struck
+            self.struck = {r + count if r >= row else r for r in self.struck}
+            if like:
+                self.struck |= set(range(row, row + count))
         for row, row_cells in cells.items():
             while len(self.grid) < row:
                 self.grid.append([])
             line = self.grid[row - 1]
             for col, value in row_cells.items():
+                if col == "strike":
+                    (self.struck.add if value else self.struck.discard)(row)
+                    continue
                 index = RECIPE_COLUMNS[col.lower()]
                 while len(line) <= index:
                     line.append("")

@@ -630,8 +630,14 @@ recipe title per row in **B**, and a link to the recipe's page in **D**
 (`PUBLIC_URL` + `/recipes/<slug>`). Column C, and everything else on a row, is
 the household's.
 
-**Nothing in the tab is ever overwritten.** Every write goes into empty
-cells:
+**Ticking a recipe off its cooking list strikes it through in the tab**:
+column B of its row in that list's own block, matched by the link in D.
+Unticking drops the strike. The same recipe on another list is untouched, and
+so is a strike the household adds by hand. A recipe whose link is no longer in
+the block (removed, or renamed since, which changes its address) is skipped.
+
+**Nothing in the tab is ever overwritten.** Apart from that strikethrough,
+which is formatting, every write goes into empty cells:
 
 * A new list is written as soon as it is created, **at the top**, newest
   first: into new rows inserted just above the first row with a date in A
@@ -646,7 +652,9 @@ cells:
   tab alone. A recipe removed and added back is not written twice.
 
 The list's block is found by its date in A and the links of the recipes
-already written to it (`cooklist.sheet_recipe_ids`), so two lists on the
+already written to it (`cooklist.sheet_recipe_ids`); the date is the one it
+was written with (`cooklist.sheet_date`), so changing a list's date in the app
+doesn't lose its block. So two lists on the
 same date are told apart and the household can edit, colour and annotate the
 tab freely. If they delete a list's rows, a recipe added to it afterwards
 starts a new block.
@@ -655,6 +663,8 @@ The write is a background task after the request's own commit, like the
 shopping list's push. A failure is logged and retried by the shopping list's
 "Sync now" button. Lists that existed before this feature are counted as
 already written, so editing an old list writes only its new recipes.
+Recipes ticked before strikethrough was added are struck by the next "Sync
+now".
 
 ## Prepared log
 
